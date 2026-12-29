@@ -1299,7 +1299,8 @@ class CorrelatedExpression {
     }
 
     value() {
-        const token = this.tokens[this.index++];
+        const token = this.tokens[this.index];
+        this.index++;
         if (token === "(") return this.group();
         if (token === "-") {
             const argument = this.value();
@@ -1312,7 +1313,10 @@ class CorrelatedExpression {
             const argument = this.group();
             return (row, id) => fn(argument(row, id));
         }
-        if (token && !isNaN(token)) return () => Number(token);
+        if (/^\d+(?:\.\d+)?$/.test(token)) {
+            const number = Number(token);
+            return () => number;
+        }
         if (this.outer.has(token)) return () => this.outer.get(token);
         if (!token || !/^[A-Z_]/.test(token))
             throw new Error("Invalid correlated operand");
@@ -1327,7 +1331,9 @@ class CorrelatedExpression {
 
     group() {
         const argument = this.expression();
-        if (this.tokens[this.index++] !== ")")
+        const closing = this.tokens[this.index];
+        this.index++;
+        if (closing !== ")")
             throw new Error("Expected ')' in correlated expression");
         return argument;
     }
@@ -1434,13 +1440,13 @@ class CorrelatedSubQuery {
         }
 
         const outer = new Map();
-        this.collectOuterFields(cond.left, context, outer);
-        this.collectOuterFields(cond.right, context, outer);
-        cond.left = this.bindOperand(cond.left, context, outer);
-        cond.right = this.bindOperand(cond.right, context, outer);
+        CorrelatedSubQuery.collectOuterFields(cond.left, context, outer);
+        CorrelatedSubQuery.collectOuterFields(cond.right, context, outer);
+        cond.left = CorrelatedSubQuery.bindOperand(cond.left, context, outer);
+        cond.right = CorrelatedSubQuery.bindOperand(cond.right, context, outer);
     }
 
-    collectOuterFields(operand, { calcSqlField, masterRecordID, localNames }, outer) {
+    static collectOuterFields(operand, { calcSqlField, masterRecordID, localNames }, outer) {
         if (typeof operand !== "string" || !operand.includes(".")) return;
         const name = operand.toUpperCase();
         if (calcSqlField.mapMasterFields.has(name)) return;
@@ -1451,7 +1457,7 @@ class CorrelatedSubQuery {
     }
 
     /** Bind a complete outer operand once. Only mixed expressions need the inner row. */
-    bindOperand(operand, { calcSqlField, masterRecordID, bindData }, outer) {
+    static bindOperand(operand, { calcSqlField, masterRecordID, bindData }, outer) {
         if (typeof operand !== "string") return operand;
         const name = operand.toUpperCase();
         if (calcSqlField.mapMasterFields.has(name))
