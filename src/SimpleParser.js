@@ -13,6 +13,12 @@ export { SqlParse };
  * Parse SQL SELECT statement and convert into Abstract Syntax Tree 
  */
 class SqlParse {
+    /** Find qualified field references in a WHERE operand, ignoring string constants. */
+    static qualifiedFields(operand) {
+        const expression = SelectKeywordAnalysis.hideQuotedConstants(operand, () => "");
+        return expression.matchAll(/\b([A-Z_]\w*)\.([A-Z_]\w*)\b/gi);
+    }
+
     /**
      * @param {String} cond 
      * @returns {String}

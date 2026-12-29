@@ -192,8 +192,9 @@ class SelectTables {
         /** @type {Number[]} */
         const recordIDs = [];
 
-        const leftFieldConditions = this.resolveFieldCondition(condition.left);
-        const rightFieldConditions = this.resolveFieldCondition(condition.right);
+        const resolve = operand => operand instanceof CorrelatedExpression ? operand : this.resolveFieldCondition(operand);
+        const leftFieldConditions = resolve(condition.left);
+        const rightFieldConditions = resolve(condition.right);
         const conditionFunction = FieldComparisons.getComparisonFunction(condition.operator);
 
         /** @type {Table} */
@@ -218,7 +219,7 @@ class SelectTables {
 
     /**
      * Evaulate value on left/right side of condition
-     * @param {ResolvedFieldCondition} fieldConditions - the value to be found will come from:
+     * @param {ResolvedFieldCondition|CorrelatedExpression} fieldConditions - the value to be found will come from:
      * * constant data
      * * field data
      * * calculated field
@@ -228,6 +229,9 @@ class SelectTables {
      * @returns {any} - resolve value.
      */
     static getConditionValue(fieldConditions, calcSqlField, masterRecordID) {
+        if (fieldConditions instanceof CorrelatedExpression)
+            return fieldConditions.evaluate(calcSqlField, masterRecordID);
+
         let fieldValue = fieldConditions.constantData;
         if (fieldConditions.columnNumber >= 0) {
             fieldValue = fieldConditions.fieldConditionTableInfo.tableData[masterRecordID][fieldConditions.columnNumber];
@@ -1264,6 +1268,100 @@ class CalculatedField {
     }
 }
 
+/**
+ * Evaluate a correlated operand without generating JavaScript from a formula
+ * or a cell. Only column references, numbers, arithmetic and the listed SQL
+ * functions are accepted. A mixed operand is parsed once per outer row.
+ */
+class CorrelatedExpression {
+    constructor(operand, outer) {
+        this.outer = outer;
+        this.needsInnerRow = false;
+        this.tokens = operand.toUpperCase().match(/[A-Z_]\w*(?:\.[A-Z_]\w*)?|\d+(?:\.\d+)?|\S/g);
+        this.index = 0;
+        this.evaluate = this.expression();
+        if (this.index !== this.tokens.length)
+            throw new Error(`Unsupported correlated expression: ${operand}`);
+    }
+
+    expression(minPrecedence = 1) {
+        let left = this.value();
+        let op = correlatedOperators.get(this.tokens[this.index]);
+        while (op && op.precedence >= minPrecedence) {
+            this.index++;
+            const right = this.expression(op.precedence + 1);
+            const previous = left;
+            const apply = op.apply;
+            left = (row, id) => apply(previous(row, id), right(row, id));
+            op = correlatedOperators.get(this.tokens[this.index]);
+        }
+        return left;
+    }
+
+    value() {
+        const token = this.tokens[this.index];
+        this.index++;
+        if (token === "(") return this.group();
+        if (token === "-") {
+            const argument = this.value();
+            return (row, id) => -argument(row, id);
+        }
+        if (this.tokens[this.index] === "(") {
+            const fn = correlatedFunctions.get(token);
+            if (!fn) throw new Error(`Unsupported correlated function: ${token}`);
+            this.index++;
+            const argument = this.group();
+            return (row, id) => fn(argument(row, id));
+        }
+        if (/^\d+(?:\.\d+)?$/.test(token)) {
+            const number = Number(token);
+            return () => number;
+        }
+        if (this.outer.has(token)) return () => this.outer.get(token);
+        if (!token || !/^[A-Z_]/.test(token))
+            throw new Error("Invalid correlated operand");
+
+        this.needsInnerRow = true;
+        return (row, id) => {
+            const field = row.masterFields.find(f => f.aliasNames.includes(token));
+            if (!field) throw new Error(`Unknown correlated field: ${token}`);
+            return field.getData(id);
+        };
+    }
+
+    group() {
+        const argument = this.expression();
+        const closing = this.tokens[this.index];
+        this.index++;
+        if (closing !== ")")
+            throw new Error("Expected ')' in correlated expression");
+        return argument;
+    }
+}
+
+const correlatedOperators = new Map([
+    ["+", { precedence: 1, apply: (a, b) => a + b }],
+    ["-", { precedence: 1, apply: (a, b) => a - b }],
+    ["*", { precedence: 2, apply: (a, b) => a * b }],
+    ["/", { precedence: 2, apply: (a, b) => a / b }],
+    ["%", { precedence: 2, apply: (a, b) => a % b }]
+]);
+
+const correlatedFunctions = new Map([
+    ["TRIM", value => value.toString().trim()],
+    ["LTRIM", value => value.trimStart()],
+    ["RTRIM", value => value.toString().trimEnd()],
+    ["UPPER", value => value.toString().toUpperCase()],
+    ["LOWER", value => value.toLowerCase()],
+    ["LEN", value => value.length],
+    ["LENGTH", value => value.length],
+    ["DAY", value => new Date(value).getDate()],
+    ["MONTH", value => new Date(value).getMonth() + 1],
+    ["YEAR", value => new Date(value).getFullYear()],
+    ["ABS", Math.abs], ["CEILING", Math.ceil], ["FLOOR", Math.floor],
+    ["LOG", Math.log2], ["LOG10", Math.log10], ["ROUND", Math.round], ["SQRT", Math.sqrt]
+]);
+
 /** 
  * @classdesc
  * Correlated Sub-Query requires special lookups for every record in the primary table. */
@@ -1314,10 +1412,10 @@ class CorrelatedSubQuery {
     }
 
     /**
-     * If we find the field name in the AST, just replace with '?' and add to bind data variable list.
+     * Bind outer values on the per-row copy of the subquery.
      * @param {CalculatedField} calcSqlField - List of fields in outer query.  If any are found in subquery, the value of that field for the current record is inserted into subquery before it is executed.
      * @param {Number} masterRecordID - current record number in outer query.
-     * @param {Object} tempAst - AST for subquery.  Any field names found from outer query will be replaced with bind place holder '?'.
+     * @param {Object} tempAst - Per-row copy of the subquery AST.
      * @param {BindData} bindData
      */
     replaceOuterFieldValueInCorrelatedWhere(calcSqlField, masterRecordID, tempAst, bindData) {
@@ -1326,35 +1424,49 @@ class CorrelatedSubQuery {
         if (where === undefined)
             return;
 
-        if (where.logic === undefined)
-            this.traverseWhere(calcSqlField, [where], masterRecordID, bindData);
-        else
-            this.traverseWhere(calcSqlField, where.terms, masterRecordID, bindData);
+        const localTables = new Map();
+        TableExtract.getTableNamesFrom(tempAst, localTables);
+        TableExtract.getTableNamesJoin(tempAst, localTables);
+        const localNames = new Set([...localTables.keys(), ...localTables.values()]);
+        this.traverseWhere(where, { calcSqlField, masterRecordID, bindData, localNames });
     }
 
-    /**
-     * Search the WHERE portion of the subquery to find all references to the table in the outer query.
-     * @param {CalculatedField} calcSqlField - List of fields in outer query.
-     * @param {Object} terms - terms of WHERE.  It is modified with bind variable placeholders when outer table fields are located.
-     * @param {Number} masterRecordID
-     * @param {BindData} bindData
-     */
-    traverseWhere(calcSqlField, terms, masterRecordID, bindData) {
-        for (const cond of terms) {
-            if (cond.logic === undefined) {
-                let result = calcSqlField.masterFields.find(item => item.fieldName === cond.left.toUpperCase());
-                if (result !== undefined) {
-                    cond.left = bindData.add(calcSqlField.getData(cond.left.toUpperCase(), masterRecordID));
-                }
-                result = calcSqlField.masterFields.find(item => item.fieldName === cond.right.toUpperCase());
-                if (result !== undefined) {
-                    cond.right = bindData.add(calcSqlField.getData(cond.right.toUpperCase(), masterRecordID));
-                }
-            }
-            else {
-                this.traverseWhere(calcSqlField, [cond.terms], masterRecordID, bindData);
-            }
+    /** Keep both sides of a correlated calculation in the same evaluation context. */
+    traverseWhere(cond, context) {
+        if (cond.logic !== undefined) {
+            for (const term of cond.terms)
+                this.traverseWhere(term, context);
+            return;
         }
+
+        const outer = new Map();
+        CorrelatedSubQuery.collectOuterFields(cond.left, context, outer);
+        CorrelatedSubQuery.collectOuterFields(cond.right, context, outer);
+        cond.left = CorrelatedSubQuery.bindOperand(cond.left, context, outer);
+        cond.right = CorrelatedSubQuery.bindOperand(cond.right, context, outer);
+    }
+
+    static collectOuterFields(operand, { calcSqlField, masterRecordID, localNames }, outer) {
+        if (typeof operand !== "string" || !operand.includes(".")) return;
+        const name = operand.toUpperCase();
+        if (calcSqlField.mapMasterFields.has(name)) return;
+        for (const [column, table] of SqlParse.qualifiedFields(name)) {
+            if (!localNames.has(table) && calcSqlField.mapMasterFields.has(column))
+                outer.set(column, calcSqlField.getData(column, masterRecordID));
+        }
+    }
+
+    /** Bind a complete outer operand once. Only mixed expressions need the inner row. */
+    static bindOperand(operand, { calcSqlField, masterRecordID, bindData }, outer) {
+        if (typeof operand !== "string") return operand;
+        const name = operand.toUpperCase();
+        if (calcSqlField.mapMasterFields.has(name))
+            return bindData.add(calcSqlField.getData(name, masterRecordID));
+        if (!outer.size || SelectTables.isStringConstant(operand) || !/[()+*/%-]/.test(operand))
+            return operand;
+
+        const expression = new CorrelatedExpression(operand, outer);
+        return expression.needsInnerRow ? expression : bindData.add(expression.evaluate());
     }
 }
 

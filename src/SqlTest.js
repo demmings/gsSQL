@@ -3185,6 +3185,83 @@ class SqlTester {
         return this.isEqual("selectCorrelatedSubQuery11", data, expected);
     }
 
+    selectCorrelatedSubQuery12() {
+        const stmt = "select invoice, (select sum(quantity) from booksales where trim(b1.customer_id) = trim(customer_id)) as total from booksales as b1 where customer_id = ?1";
+        const data = new TestSql()
+            .addTableData("booksales", this.bookSalesTable())
+            .addBindParameter("C1")
+            .execute(stmt);
+
+        return this.isEqual("selectCorrelatedSubQuery12", data, [["I7200", 11], ["I7205", 11]]);
+    }
+
+    selectCorrelatedSubQuery13() {
+        const stmt = "select qty, (select sum(qty) from sales where upper(trim(code)) = upper(trim(S1.code))) as total from sales as s1";
+        const data = new TestSql()
+            .addTableData("sales", [["Code", "Qty"], ["A ", 2], [" A", 4], ["B", 9]])
+            .execute(stmt);
+
+        return this.isEqual("selectCorrelatedSubQuery13", data, [[2, 6], [4, 6], [9, 9]]);
+    }
+
+    selectCorrelatedSubQuery14() {
+        const stmt = "select qty, (select sum(qty) from sales where abs(s1.qty - qty) <= 2) as total from sales as s1";
+        const data = new TestSql()
+            .addTableData("sales", [["Qty"], [2], [4], [9]])
+            .execute(stmt);
+
+        return this.isEqual("selectCorrelatedSubQuery14", data, [[2, 6], [4, 6], [9, 9]]);
+    }
+
+    selectCorrelatedSubQuery15() {
+        const stmt = "select qty, (select sum(qty) from sales where (trim(s1.code) = trim(code) or qty = 2) and qty < ?1) as total from sales as s1";
+        const data = new TestSql()
+            .addTableData("sales", [["Code", "Qty"], ["A ", 2], [" A", 4], ["B", 9]])
+            .addBindParameter(8)
+            .execute(stmt);
+
+        return this.isEqual("selectCorrelatedSubQuery15", data, [[2, 6], [4, 6], [9, 2]]);
+    }
+
+    selectCorrelatedSubQuery16() {
+        const stmt = "select qty, (select sum(qty) from sales where trim(code) = trim(s1.code)) as total from sales as s1";
+        const data = new TestSql()
+            .addTableData("sales", [["Code", "Qty"], ["O'Neil\\", 2], [" O'Neil\\ ", 4], ["B", 9]])
+            .execute(stmt);
+
+        return this.isEqual("selectCorrelatedSubQuery16", data, [[2, 6], [4, 6], [9, 9]]);
+    }
+
+    selectCorrelatedSubQuery17() {
+        const stmt = "select qty, (select sum(qty) from sales where unknown(s1.qty) = qty) as total from sales as s1";
+        let message = "";
+        try {
+            new TestSql().addTableData("sales", [["Qty"], [1]]).execute(stmt);
+        }
+        catch (ex) {
+            message = ex.message;
+        }
+        return this.isEqual("selectCorrelatedSubQuery17", [[message]], [["Unsupported correlated function: UNKNOWN"]]);
+    }
+
+    selectCorrelatedSubQuery18() {
+        const stmt = "select qty, (select sum(qty) from sales where trim(sales.code) = 'A') as total from sales";
+        const data = new TestSql()
+            .addTableData("sales", [["Code", "Qty"], ["A ", 2], [" A", 4], ["B", 9]])
+            .execute(stmt);
+
+        return this.isEqual("selectCorrelatedSubQuery18", data, [[2, 6], [4, 6], [9, 6]]);
+    }
+
+    selectCorrelatedSubQuery19() {
+        const stmt = "select qty, (select sum(qty) from sales where abs(s1.qty - qty * 2) <= 1) as total from sales as s1";
+        const data = new TestSql()
+            .addTableData("sales", [["Qty"], [1], [2], [4]])
+            .execute(stmt);
+
+        return this.isEqual("selectCorrelatedSubQuery19", data, [[1, 1], [2, 1], [4, 2]]);
+    }
+
     selectFromSubQuery1() {
         let stmt = "select score.customer_id, score.wins, score.loss, (score.wins / (score.wins+score.loss)) as rate from (select customer_id, sum(case when quantity < 100 then 1 else 0 end) as wins, sum(case when quantity >= 100 then 1 else 0 end) as loss from booksales group by customer_id) as score";
 
@@ -5890,6 +5967,14 @@ function testerSql() {
     result = result && tester.selectCorrelatedSubQuery9();
     result = result && tester.selectCorrelatedSubQuery10();
     result = result && tester.selectCorrelatedSubQuery11();
+    result = result && tester.selectCorrelatedSubQuery12();
+    result = result && tester.selectCorrelatedSubQuery13();
+    result = result && tester.selectCorrelatedSubQuery14();
+    result = result && tester.selectCorrelatedSubQuery15();
+    result = result && tester.selectCorrelatedSubQuery16();
+    result = result && tester.selectCorrelatedSubQuery17();
+    result = result && tester.selectCorrelatedSubQuery18();
+    result = result && tester.selectCorrelatedSubQuery19();
     result = result && tester.selectFromSubQuery1();
     result = result && tester.selectFromSubQuery2();
     result = result && tester.selectFromSubQuery3();
