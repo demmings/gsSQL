@@ -198,7 +198,7 @@ class SelectTables {
 
         /** @type {Table} */
         this.masterTable = this.dataJoin.isDerivedTable() ? this.dataJoin.getJoinedTableInfo() : this.primaryTableInfo;
-        const calcSqlField = new CalculatedField(this.masterTable, this.primaryTableInfo, this.tableFields);
+        const calcSqlField = new CalculatedField(this.masterTable, this.primaryTableInfo, this.tableFields, condition.outerRow);
 
         for (let masterRecordID = 1; masterRecordID < this.masterTable.tableData.length; masterRecordID++) {
             let leftValue = SelectTables.getConditionValue(leftFieldConditions, calcSqlField, masterRecordID);
@@ -1101,8 +1101,10 @@ class CalculatedField {
      * @param {Table} masterTable - JOINed table (unless not joined, then primary table)
      * @param {Table} primaryTable - First table in SELECT
      * @param {TableFields} tableFields - All fields from all tables
+     * @param {Object} [outerRow] - Qualified outer fields referenced by this condition.
      */
-    constructor(masterTable, primaryTable, tableFields) {
+    constructor(masterTable, primaryTable, tableFields, outerRow) {
+        this.outerRow = outerRow;
         /** @property {Table} */
         this.masterTable = masterTable;
         /** @property {Table} */
@@ -1149,7 +1151,7 @@ class CalculatedField {
 
         const functionString = this.sqlServerCalcFields(calculatedFormula, masterRecordID);
         try {
-            result = new Function(functionString)();
+            result = new Function("outerRow", functionString)(this.outerRow);
         }
         catch (ex) {
             if (calculatedFormula !== '') {
@@ -1193,6 +1195,14 @@ class CalculatedField {
             }
 
             myVars += this.createAssignmentStatments(vField, objectsDeclared, variablesDeclared, varData);
+        }
+
+        // Outer values stay data. Local table aliases and columns take precedence.
+        if (this.outerRow) {
+            for (const table of Object.keys(this.outerRow)) {
+                if (!objectsDeclared.has(table) && !variablesDeclared.has(table))
+                    myVars += `let ${table} = outerRow.${table};`;
+            }
         }
 
         const functionString = this.sqlServerFunctions(calculatedFormula);
@@ -1314,7 +1324,7 @@ class CorrelatedSubQuery {
     }
 
     /**
-     * If we find the field name in the AST, just replace with '?' and add to bind data variable list.
+     * Bind whole operands with placeholders and keep outer fields used by expressions on the condition.
      * @param {CalculatedField} calcSqlField - List of fields in outer query.  If any are found in subquery, the value of that field for the current record is inserted into subquery before it is executed.
      * @param {Number} masterRecordID - current record number in outer query.
      * @param {Object} tempAst - AST for subquery.  Any field names found from outer query will be replaced with bind place holder '?'.
@@ -1335,24 +1345,33 @@ class CorrelatedSubQuery {
     /**
      * Search the WHERE portion of the subquery to find all references to the table in the outer query.
      * @param {CalculatedField} calcSqlField - List of fields in outer query.
-     * @param {Object} terms - terms of WHERE.  It is modified with bind variable placeholders when outer table fields are located.
+     * @param {Object[]} terms - WHERE conditions in the per-row copy of the subquery.
      * @param {Number} masterRecordID
      * @param {BindData} bindData
      */
     traverseWhere(calcSqlField, terms, masterRecordID, bindData) {
         for (const cond of terms) {
-            if (cond.logic === undefined) {
-                let result = calcSqlField.masterFields.find(item => item.fieldName === cond.left.toUpperCase());
-                if (result !== undefined) {
-                    cond.left = bindData.add(calcSqlField.getData(cond.left.toUpperCase(), masterRecordID));
-                }
-                result = calcSqlField.masterFields.find(item => item.fieldName === cond.right.toUpperCase());
-                if (result !== undefined) {
-                    cond.right = bindData.add(calcSqlField.getData(cond.right.toUpperCase(), masterRecordID));
-                }
+            if (cond.logic !== undefined) {
+                this.traverseWhere(calcSqlField, cond.terms, masterRecordID, bindData);
+                continue;
             }
-            else {
-                this.traverseWhere(calcSqlField, [cond.terms], masterRecordID, bindData);
+
+            for (const side of ["left", "right"]) {
+                if (typeof cond[side] !== "string") continue;
+                const operand = cond[side].toUpperCase();
+                if (calcSqlField.mapMasterFields.has(operand)) {
+                    cond[side] = bindData.add(calcSqlField.getData(operand, masterRecordID));
+                    continue;
+                }
+
+                // A function can use both rows, so evaluate it in the inner query.
+                if (!operand.includes(".")) continue;
+                for (const [name, table, column] of SqlParse.qualifiedFields(operand)) {
+                    if (!calcSqlField.mapMasterFields.has(name)) continue;
+                    if (!cond.outerRow) cond.outerRow = Object.create(null);
+                    if (!cond.outerRow[table]) cond.outerRow[table] = Object.create(null);
+                    cond.outerRow[table][column] = calcSqlField.getData(name, masterRecordID);
+                }
             }
         }
     }
