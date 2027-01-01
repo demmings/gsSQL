@@ -4,7 +4,7 @@
 export { DERIVEDTABLE, VirtualFields, VirtualField, SelectTables, TableFields, TableField, CalculatedField, SqlServerFunctions, DerivedTable, FieldComparisons };
 import { Table } from './Table.js';
 import { Sql, BindData, TableExtract } from './Sql.js';
-import { SqlParse } from './SimpleParser.js';
+import { SqlParse, SelectKeywordAnalysis } from './SimpleParser.js';
 import { JoinTables } from './JoinTables.js';
 //  *** DEBUG END ***/
 
@@ -72,43 +72,65 @@ class SelectTables {
         //  These are fields REFERENCED, but not actually in the SELECT FIELDS.
         //  So columns referenced by GROUP BY, ORDER BY and not in SELECT.
         //  These temp columns need to be removed after processing.
-        if (ast["GROUP BY"] !== undefined) {
-            const referencedFields = this.getAggregateFunctionFieldsInGroupByCalculation(astFields);
-            this.tableFields.updateSelectFieldList(referencedFields, this.tableFields.getNextSelectColumnNumber(), true);
+        this.addAggregateFunctionFieldsInCalculation(astFields);
 
+        if (ast["GROUP BY"] !== undefined) {
             this.tableFields.updateSelectFieldList(ast["GROUP BY"], this.tableFields.getNextSelectColumnNumber(), true);
         }
 
         if (ast["ORDER BY"] !== undefined) {
             this.tableFields.updateSelectFieldList(ast["ORDER BY"], this.tableFields.getNextSelectColumnNumber(), true);
+            this.addAggregateFunctionFieldsInCalculation(ast["ORDER BY"]);
         }
     }
 
     /**
-     * 
+     * Every aggregate function used in a calculation needs its own (temp) column, e.g. both functions
+     * in "sum(quantity) - sum(price)".  The calculation is done after the records are summarized.
      * @param {Object[]} astFields 
-     * @returns {Object[]}
+     * @returns {void}
      */
-    getAggregateFunctionFieldsInGroupByCalculation(astFields) {
-        const fields = [];
-        const aggFuncList = ["SUM", "MIN", "MAX", "COUNT", "AVG", "DISTINCT", "GROUP_CONCAT"];
-
+    addAggregateFunctionFieldsInCalculation(astFields) {
         //  When fld.terms is defined, it is a calculation, not just a single function.
-        const aggregateFunctions = astFields.filter(f => f.terms !== undefined);
-        for (const fld of aggregateFunctions) {
-            const functionString = SelectTables.toUpperCaseExceptQuoted(fld.name, true);
-            const usedFunctions = aggFuncList.map(func => SelectTables.parseForFunctions(functionString, func)).filter(f => f != null);
-
-            for (const parsedFunctionList of usedFunctions) {
+        const calculations = astFields.filter(f => f.terms !== undefined && !f.subQuery);
+        for (const fld of calculations) {
+            for (const aggregate of SelectTables.findAggregateFunctions(fld.name)) {
                 this.tableFields.updateCalculatedFieldAsAggregateCalculation(fld.name);
 
-                if (!this.tableFields.isFieldAlreadyInSelectList(parsedFunctionList)) {
-                    fields.push({ name: parsedFunctionList[0], as: '', order: '' });
+                if (!this.tableFields.isFieldAlreadyInSelectList(aggregate.name)) {
+                    const tempField = { name: aggregate.name, as: '', order: '' };
+                    this.tableFields.updateSelectFieldList([tempField], this.tableFields.getNextSelectColumnNumber(), true);
                 }
             }
         }
+    }
 
-        return fields;
+    /**
+     * Find all aggregate functions in a calculation.  Text inside of quotes is skipped.
+     * @param {String} calculation - e.g. "sum(quantity) - sum( price )"
+     * @returns {{name: String, start: Number, end: Number}[]} - name e.g. "SUM(PRICE)", start/end position in calculation.
+     */
+    static findAggregateFunctions(calculation) {
+        const found = [];
+        const functionRegex = /\b(SUM|MIN|MAX|COUNT|AVG|GROUP_CONCAT)\s*\(/gi;
+        const searchable = SelectKeywordAnalysis.hideQuotedConstants(calculation, SqlParse.toBlank);
+
+        let match = functionRegex.exec(searchable);
+        while (match !== null) {
+            const parmStart = functionRegex.lastIndex;
+            let end = parmStart;
+            for (let brackets = 1; brackets > 0 && end < searchable.length; end++) {
+                brackets += SelectTables.functionBracketCounter(searchable.charAt(end), "(", ")");
+            }
+
+            const parm = SelectTables.toUpperCaseExceptQuoted(calculation.substring(parmStart, end - 1)).trim();
+            found.push({ name: `${match[1].toUpperCase()}(${parm})`, start: match.index, end });
+
+            functionRegex.lastIndex = end;
+            match = functionRegex.exec(searchable);
+        }
+
+        return found;
     }
 
     /**
@@ -2464,8 +2486,7 @@ class ConglomerateRecord {
         let i = 0;
         for (const field of this.selectVirtualFields) {
             if (field.calculatedAggregateFunction !== "") {
-                const ucFunction = SelectTables.toUpperCaseExceptQuoted(field.calculatedAggregateFunction, true);
-                const updatedFunc = ConglomerateRecord.replaceFieldNames(ucFunction, mappedField);
+                const updatedFunc = ConglomerateRecord.replaceFieldNames(field.calculatedAggregateFunction, mappedField);
                 row[i] = calc.evaluateCalculatedField(updatedFunc, 1);
             }
             i++;
@@ -2525,11 +2546,35 @@ class ConglomerateRecord {
      * @returns {String}
      */
     static replaceFieldNames(calcFunc, mappedField) {
-        for (const item of mappedField) {
-            calcFunc = calcFunc.replaceAll(item.oldName, item.newName);
+        let updatedFunc = "";
+        let start = 0;
+
+        for (const aggregate of SelectTables.findAggregateFunctions(calcFunc)) {
+            const oldName = SelectTables.toUpperCaseExceptQuoted(aggregate.name, true);
+            const { newName } = mappedField.find(item => item.oldName === oldName);
+
+            updatedFunc += ConglomerateRecord.replaceColumnNames(calcFunc.substring(start, aggregate.start), mappedField) + newName;
+            start = aggregate.end;
         }
 
-        return calcFunc;
+        return updatedFunc + ConglomerateRecord.replaceColumnNames(calcFunc.substring(start), mappedField);
+    }
+
+    /**
+     * Replace the names outside of the aggregate functions.  Only complete names are replaced, in one pass,
+     * so a name that is part of another name (or equal to a new name) does no harm.
+     * @param {String} calcPart 
+     * @param {Object[]} mappedField 
+     * @returns {String}
+     */
+    static replaceColumnNames(calcPart, mappedField) {
+        const nameMap = new Map(mappedField.map(item => [item.oldName, item.newName]));
+        const names = Array.from(nameMap.keys()).filter(name => name !== "").sort((a, b) => b.length - a.length)
+            .map(name => name.split("").map(ch => ch.replace(/[^\w\s]/, String.raw`\$&`)).join(String.raw`\s*`));
+        const nameRegex = new RegExp(String.raw`'[^']*'|"[^"]*"|(?<![\w.])(?:${names.join("|")})(?![\w.])`, "g");
+
+        return SelectTables.toUpperCaseExceptQuoted(calcPart)
+            .replace(nameRegex, found => nameMap.get(SelectTables.toUpperCaseExceptQuoted(found, true)) ?? found);
     }
 
     /**
@@ -2930,7 +2975,7 @@ class TableFields {
         let fieldInfo = this.getFieldInfo(selectedFieldParms.parsedField.columnName);
 
         //  If GROUP BY field is in our SELECT field list - we can ignore.
-        if (selectedFieldParms.isTempField && fieldInfo.selectColumn !== -1) {
+        if (selectedFieldParms.isTempField && fieldInfo.selectColumn !== -1 && selectedFieldParms.parsedField.aggregateFunctionName === "") {
             return;
         }
 
@@ -3007,19 +3052,19 @@ class TableFields {
         for (const fld of this.allFields) {
             if (fld.calculatedFormula === fieldName) {
                 fld.setCalculatedAggregateFunction(fieldName);
-                break;
             }
         }
     }
 
     /**
-     * @param {String[]} columnName
+     * @param {String} columnName
      * @returns {Boolean} 
      */
     isFieldAlreadyInSelectList(columnName) {
         const fldList = this.getSelectFields();
+        const searchName = SelectTables.toUpperCaseExceptQuoted(columnName, true);
 
-        return fldList.some(fldInfo => SelectTables.toUpperCaseExceptQuoted(fldInfo.columnName, true) === columnName[0]);
+        return fldList.some(fldInfo => SelectTables.toUpperCaseExceptQuoted(fldInfo.columnName, true) === searchName);
     }
 
     /**
