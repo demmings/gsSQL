@@ -3086,6 +3086,11 @@ class CorrelatedExpression {
             throw new Error(`Unsupported correlated expression: ${operand}`);
     }
 
+    /**
+     * 
+     * @param {number} minPrecedence 
+     * @returns 
+     */
     expression(minPrecedence = 1) {
         let left = this.value();
         let op = correlatedOperators.get(this.tokens[this.index]);
@@ -3100,6 +3105,13 @@ class CorrelatedExpression {
         return left;
     }
 
+    /**
+     * Returns a function that evaluates the next value in the expression. 
+     * The function takes two arguments: the current row of the outer table and the ID of the current record 
+     * in the outer table. The function returns the value of the next operand in the expression, 
+     * which can be a number, a field from the outer table, or a correlated function applied to a field from the outer table.
+     * @returns 
+     */
     value() {
         const token = this.tokens[this.index];
         this.index++;
@@ -3131,6 +3143,10 @@ class CorrelatedExpression {
         };
     }
 
+    /**
+     * Returns a function that evaluates the grouped expression.
+     * @returns 
+     */
     group() {
         const argument = this.expression();
         const closing = this.tokens[this.index];
@@ -3214,6 +3230,14 @@ class CorrelatedSubQuery {
     }
 
     /**
+     * @typedef {Object} SubQueryContext
+     * @property {CalculatedField} calcSqlField - List of fields in outer query.  If any are found in subquery, the value of that field for the current record is inserted into subquery before it is executed.
+     * @property {Number} masterRecordID - current record number in outer query.
+     * @property {BindData} bindData
+     * @property {Set<String>} localNames - Set of table names used in subquery.    
+     */
+
+    /**
      * Bind outer values on the per-row copy of the subquery.
      * @param {CalculatedField} calcSqlField - List of fields in outer query.  If any are found in subquery, the value of that field for the current record is inserted into subquery before it is executed.
      * @param {Number} masterRecordID - current record number in outer query.
@@ -3233,7 +3257,14 @@ class CorrelatedSubQuery {
         this.traverseWhere(where, { calcSqlField, masterRecordID, bindData, localNames });
     }
 
-    /** Keep both sides of a correlated calculation in the same evaluation context. */
+    /**
+     * All references to outer fields in the WHERE condition are replaced with the value of that field 
+     * for the current record.  This is done by setting a bind variable for each outer field found in the WHERE condition.  
+     * The bind variable is then used in the subquery.
+     * @param {*} cond 
+     * @param {SubQueryContext} context 
+     * @returns 
+     */
     traverseWhere(cond, context) {
         if (cond.logic !== undefined) {
             for (const term of cond.terms)
@@ -3248,6 +3279,14 @@ class CorrelatedSubQuery {
         cond.right = CorrelatedSubQuery.bindOperand(cond.right, context, outer);
     }
 
+    /**
+     * Evaluate the operands of a correlated condition.  
+     * If either is found to be an outer field, add it to the 'outer' map.
+     * @param {*} operand - left or right operand of a condition
+     * @param {SubQueryContext} context - context for evaluation
+     * @param {Map<String, any>} outer - Map of outer field names to values for current record.
+     * @returns 
+     */
     static collectOuterFields(operand, { calcSqlField, masterRecordID, localNames }, outer) {
         if (typeof operand !== "string" || !operand.includes(".")) return;
         const name = operand.toUpperCase();
@@ -3258,12 +3297,20 @@ class CorrelatedSubQuery {
         }
     }
 
-    /** Bind a complete outer operand once. Only mixed expressions need the inner row. */
+    /**
+     * If the operand is an outer field, replace it with a bind variable and evaluate it for the current record.
+     * @param {*} operand 
+     * @param {SubQueryContext} context 
+     * @param {Map<String, any>} outer 
+     * @returns {any}
+     */
     static bindOperand(operand, { calcSqlField, masterRecordID, bindData }, outer) {
         if (typeof operand !== "string") return operand;
+
         const name = operand.toUpperCase();
         if (calcSqlField.mapMasterFields.has(name))
             return bindData.add(calcSqlField.getData(name, masterRecordID));
+
         if (!outer.size || SelectTables.isStringConstant(operand) || !/[()+*/%-]/.test(operand))
             return operand;
 
