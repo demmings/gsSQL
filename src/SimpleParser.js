@@ -3,7 +3,7 @@
 import { SelectTables } from "./Views.js";
 
 //  Remove comments for testing in NODE
-export { SqlParse };
+export { SqlParse, SelectKeywordAnalysis };
 //  *** DEBUG END ***/
 
 //  Code inspired from:  https://github.com/dsferruzza/simpleSqlParser
@@ -1141,9 +1141,8 @@ class SelectKeywordAnalysis {
         const splitPattern = /[\s()*/%+-]+/g;
         let terms = name.split(splitPattern);
 
-        if (terms !== null) {
-            const aggFunc = ["SUM", "MIN", "MAX", "COUNT", "AVG", "DISTINCT", "GROUP_CONCAT"];
-            terms = (aggFunc.includes(terms[0].toUpperCase())) ? null : terms;
+        if (SelectKeywordAnalysis.isSingleAggregateFunction(name, terms[0].toUpperCase())) {
+            terms = null;
         }
         if (name !== "*" && terms !== null && terms.length > 1) {
             const subQuery = SelectKeywordAnalysis.parseForCorrelatedSubQuery(item);
@@ -1151,6 +1150,32 @@ class SelectKeywordAnalysis {
         }
 
         return { name, as, order };
+    }
+    /**
+     * Is the field just one aggregate function like "sum(quantity)", rather than a calculation
+     * that starts with one, like "sum(quantity) - sum(price)"?
+     * @param {String} name - select field without alias.
+     * @param {String} firstTerm - first word of the field in upper case.
+     * @returns {Boolean}
+     */
+    static isSingleAggregateFunction(name, firstTerm) {
+        if (firstTerm === "DISTINCT") {
+            return true;
+        }
+
+        if (!["SUM", "MIN", "MAX", "COUNT", "AVG", "GROUP_CONCAT"].includes(firstTerm)) {
+            return false;
+        }
+
+        //  A calculation that also includes a sub-query is not supported.
+        if (/\(\s*SELECT\s/i.test(name)) {
+            return true;
+        }
+
+        //  A calculation continues with a math operator.  Anything else may be an alias without "AS".
+        const [firstFunction] = SelectTables.findAggregateFunctions(name);
+        const end = firstFunction !== undefined && firstFunction.start === 0 ? firstFunction.end : firstTerm.length;
+        return !/^\s*[-+*/%]/.test(name.substring(end));
     }
 
     /**

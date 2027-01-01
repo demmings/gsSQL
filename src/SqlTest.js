@@ -4193,20 +4193,51 @@ class SqlTester {
     }
 
     selectSumMinusSum() {
-        // MySQL does allow sum(quantity) - sum(price), but this does NOT work in gsSQL and I want to support it.
-        // let stmt = "select sum(quantity) - sum(price) from booksales";
-
-        let stmt = "select sum(quantity - price) from booksales";
+        let stmt = "select sum(quantity - price), sum(quantity) - sum(price) from booksales";
         let data = new TestSql()
             .addTableData("booksales", this.bookSalesTable())
             .enableColumnTitle(true)
             .execute(stmt);
 
         let expected =
-            [["sum(quantity - price)"],
-            [24.730000000000004]];
+            [["sum(quantity - price)", "sum(quantity) - sum(price)"],
+            [24.730000000000004, 24.730000000000018]];
 
         return this.isEqual("selectSumMinusSum", data, expected);
+    }
+
+    selectAggregateCalculationsWithGroupBy() {
+        let stmt = "select customer_id, sum(quantity) * 2 as t, max(quantity) - min( quantity ), count(distinct book_id) + 1, count(customer_id) * 2, " +
+            "case when sum(quantity) > 100 then 'high' else 'low' end as level " +
+            "from booksales group by customer_id order by sum(quantity) - sum(price) desc";
+
+        let data = new TestSql()
+            .addTableData("booksales", this.bookSalesTable())
+            .enableColumnTitle(true)
+            .execute(stmt);
+
+        let expected =
+            [["customer_id", "t", "max(quantity) - min( quantity )", "count(distinct book_id) + 1", "count(customer_id) * 2", "level"],
+            ["C4", 600, 100, 4, 6, "high"],
+            ["C2", 216, 97, 3, 6, "high"],
+            ["C1", 22, 9, 3, 4, "low"],
+            ["C3", 2, 0, 2, 2, "low"],
+            ["", 2, 0, 2, 2, "low"]];
+
+        return this.isEqual("selectAggregateCalculationsWithGroupBy", data, expected);
+    }
+
+    selectAggregateAliasWithoutAs() {
+        let stmt = "select sum(quantity) total from booksales";
+
+        let data = new TestSql()
+            .addTableData("booksales", this.bookSalesTable())
+            .enableColumnTitle(false)
+            .execute(stmt);
+
+        let expected = [[421]];
+
+        return this.isEqual("selectAggregateAliasWithoutAs", data, expected);
     }
 
     innerSelectWithComments() {
@@ -6052,6 +6083,8 @@ function testerSql() {
     result = result && tester.joinUsing();
     result = result && tester.joinUsing2();
     result = result && tester.selectSumMinusSum();
+    result = result && tester.selectAggregateCalculationsWithGroupBy();
+    result = result && tester.selectAggregateAliasWithoutAs();
     result = result && tester.makeDate();
 
     Logger.log("============================================================================");
