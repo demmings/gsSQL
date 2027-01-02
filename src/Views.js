@@ -216,7 +216,7 @@ class SelectTables {
 
         const resolve = operand => operand instanceof CorrelatedExpression ? operand : this.resolveFieldCondition(operand);
         const leftFieldConditions = resolve(condition.left);
-        const rightFieldConditions = resolve(condition.right);
+        const rightFieldConditions = this.resolveInList(condition) ?? resolve(condition.right);
         const conditionFunction = FieldComparisons.getComparisonFunction(condition.operator);
 
         /** @type {Table} */
@@ -237,6 +237,25 @@ class SelectTables {
         }
 
         return recordIDs;
+    }
+
+    /**
+     * Resolve a list of literal values (numbers, strings or bind variables) for IN and NOT IN.
+     * @param {Object} condition - WHERE test condition
+     * @returns {ResolvedFieldCondition|null} - null when it is not a list of literal values.
+     */
+    resolveInList(condition) {
+        if (typeof condition.right !== "string" || !/^(NOT )?IN$/.test(condition.operator))
+            return null;
+
+        const items = SelectTables.parseForParams(condition.right).map(item => item.trim()).filter(item => item !== "");
+        const isLiteral = item => SelectTables.isStringConstant(item) || /^\?\d+$/.test(item) || !isNaN(item);
+        if (items.length < 2 || !items.every(isLiteral))
+            return null;
+
+        const constantData = items.map(item => this.resolveFieldCondition(item).constantData).join(",");
+
+        return { fieldConditionTableInfo: null, columnNumber: -1, constantData, calculatedField: "", subQuery: null };
     }
 
     /**
@@ -1097,13 +1116,14 @@ class FieldComparisons {
     }
 
     /**
-     * If leftValue is empty (we will consider that as NULL), condition will be true
+     * If leftValue is empty (we will consider that as NULL), condition will be true.
+     * An OUTER JOIN sets fields to null when there is no matching record.
      * @param {any} leftValue - test this value for NULL
      * @param {any} rightValue - 'NULL' considered as NULL.
      * @returns {Boolean} - Is leftValue NULL (like).
      */
     static isCondition(leftValue, rightValue) {
-        return (leftValue === "" && rightValue === "NULL");
+        return ((leftValue === "" || leftValue === null) && rightValue === "NULL");
     }
 
     /**
