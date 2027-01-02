@@ -896,6 +896,16 @@ class SqlTester {
         return this.isEqual("joinLimit1", data, expected);
     }
 
+    leftJoinIsNull() {
+        const ids = ["is null", "is not null"].map(test => new TestSql()
+            .addTableData("items", [["id", "price", "code"], [1, 5, "a"], [2, 15, "a"], [3, 20, "b"], [4, 30, "a"]])
+            .addTableData("codes", [["code", "title"], ["b", "Second"]])
+            .execute(`select items.id from items left join codes on items.code = codes.code where codes.title ${test} order by items.id`)
+            .map(row => row[0]));
+
+        return this.isEqual("leftJoinIsNull", ids, [[1, 2, 4], [3]]);
+    }
+
     leftJoin1() {
         let stmt = "SELECT books.id, books.title, books.type, authors.last_name, " +
             "translators.last_name " +
@@ -1261,6 +1271,23 @@ class SqlTester {
         ["I7206", "7", "C2", 100, 17.99, "05/04/2022"]];
 
         return this.isEqual("whereIn7", data, expected);
+    }
+
+    whereInNumbers() {
+        const ids = [
+            "id in (1,2,3)",
+            "id in (1, 2, 3) and code = 'a'",
+            "id not in (1, 2)",
+            "price in (5, '30')",
+            "id in (?1, ?2)"
+        ].map(where => new TestSql()
+            .addTableData("items", [["id", "price", "code"], [1, 5, "a"], [2, 15, "a"], [3, 20, "b"], [4, 30, "a"]])
+            .addBindParameter(2)
+            .addBindParameter(4)
+            .execute(`select id from items where ${where} order by id`)
+            .map(row => row[0]));
+
+        return this.isEqual("whereInNumbers", ids, [[1, 2, 3], [1, 2], [3, 4], [1, 4], [2, 4]]);
     }
 
     whereNotIn1() {
@@ -5987,6 +6014,7 @@ function testerSql() {
     result = result && tester.join3();
     result = result && tester.joinLimit1();
     result = result && tester.leftJoin1();
+    result = result && tester.leftJoinIsNull();
     result = result && tester.rightJoin1();
     result = result && tester.rightJoin1a();
     result = result && tester.rightJoin2();
@@ -6001,6 +6029,7 @@ function testerSql() {
     result = result && tester.whereIn6();
     result = result && tester.whereIn7();
     result = result && tester.whereNotIn1();
+    result = result && tester.whereInNumbers();
     result = result && tester.whereNotIn2();
     result = result && tester.whereNotIn3();
     result = result && tester.whereNotIn4();
