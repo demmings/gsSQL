@@ -2709,8 +2709,8 @@ class AggregateTrack {
     }
 
     /**
-     * @param {Number} numericData 
-     * @returns {Number}
+     * @param {any} numericData 
+     * @returns {any}
      */
     minCase(numericData) {
         this.groupValue = this.first ? numericData : this.groupValue;
@@ -2720,8 +2720,8 @@ class AggregateTrack {
     }
 
     /**
-     * @param {Number} numericData 
-     * @returns {Number}
+     * @param {any} numericData 
+     * @returns {any}
      */
     maxCase(numericData) {
         this.groupValue = this.first ? numericData : this.groupValue;
