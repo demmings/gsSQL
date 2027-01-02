@@ -249,13 +249,15 @@ class SelectTables {
             return null;
 
         const items = SelectTables.parseForParams(condition.right).map(item => item.trim()).filter(item => item !== "");
-        const isLiteral = item => SelectTables.isStringConstant(item) || /^\?\d+$/.test(item) || !isNaN(item);
+        const isLiteral = item => SelectTables.isStringConstant(item) || /^\?\d+$/.test(item) || !Number.isNaN(Number(item));
         if (items.length < 2 || !items.every(isLiteral))
             return null;
 
-        const constantData = items.map(item => this.resolveFieldCondition(item).constantData).join(",");
+        const resolvedItems = items.map(item => this.resolveFieldCondition(item));
+        const resolvedList = resolvedItems[0];
+        resolvedList.constantData = resolvedItems.map(item => item.constantData).join(",");
 
-        return { fieldConditionTableInfo: null, columnNumber: -1, constantData, calculatedField: "", subQuery: null };
+        return resolvedList;
     }
 
     /**
