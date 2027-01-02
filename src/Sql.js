@@ -777,6 +777,12 @@ class TableAlias {
             }
         }
 
+        if (ast.terms !== undefined) {
+            for (const term of ast.terms) {
+                extractedTableAlias.push(...TableAlias.getTableAlias(tableName, term));
+            }
+        }
+
         return extractedTableAlias;
     }
 }
@@ -920,6 +926,12 @@ class TableExtract {
     static getTableNamesWhereTerms(ast, tableSet) {
         if (ast.WHERE !== undefined && ast.WHERE.terms !== undefined) {
             for (const term of ast.WHERE.terms) {
+                this.extractAstTables(term, tableSet);
+            }
+        }
+
+        if (ast.terms !== undefined) {
+            for (const term of ast.terms) {
                 this.extractAstTables(term, tableSet);
             }
         }

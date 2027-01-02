@@ -763,6 +763,12 @@ class TableAlias {
             }
         }
 
+        if (ast.terms !== undefined) {
+            for (const term of ast.terms) {
+                extractedTableAlias.push(...TableAlias.getTableAlias(tableName, term));
+            }
+        }
+
         return extractedTableAlias;
     }
 }
@@ -906,6 +912,12 @@ class TableExtract {
     static getTableNamesWhereTerms(ast, tableSet) {
         if (ast.WHERE !== undefined && ast.WHERE.terms !== undefined) {
             for (const term of ast.WHERE.terms) {
+                this.extractAstTables(term, tableSet);
+            }
+        }
+
+        if (ast.terms !== undefined) {
+            for (const term of ast.terms) {
                 this.extractAstTables(term, tableSet);
             }
         }
@@ -6105,14 +6117,14 @@ class SqlParse {
         let jsCondition = "";
 
         for (const cond of terms) {
-            if (cond.logic === undefined) {
-                if (jsCondition !== "" && logic === "AND") {
-                    jsCondition += " && ";
-                }
-                else if (jsCondition !== "" && logic === "OR") {
-                    jsCondition += " || ";
-                }
+            if (jsCondition !== "" && logic === "AND") {
+                jsCondition += " && ";
+            }
+            else if (jsCondition !== "" && logic === "OR") {
+                jsCondition += " || ";
+            }
 
+            if (cond.logic === undefined) {
                 jsCondition += ` ${cond.left}`;
                 if (cond.operator === "=") {
                     jsCondition += " == ";
@@ -6123,7 +6135,7 @@ class SqlParse {
                 jsCondition += ` ${cond.right}`;
             }
             else {
-                jsCondition += SqlParse.resolveSqlCondition(cond.logic, cond.terms);
+                jsCondition += `(${SqlParse.resolveSqlCondition(cond.logic, cond.terms)})`;
             }
         }
 
@@ -6832,29 +6844,28 @@ class CondParser {
     }
 
     /**
-     * Parse logical expressions (AND/OR)
+     * Parse logical expressions (AND/OR).  AND is evaluated before OR.
      * @returns {Object}
      */
     parseLogicalExpression() {
-        let leftNode = this.parseConditionExpression();
+        return this.parseLogicTerms("OR", () => this.parseLogicTerms("AND", () => this.parseConditionExpression()));
+    }
 
-        while (this.currentToken.type === 'logic') {
-            const logic = this.currentToken.value;
+    /**
+     * Parse terms that are joined by one logical operator.
+     * @param {String} logic - AND/OR
+     * @param {function(): Object} parseTerm - parses a single term.
+     * @returns {Object} - the term itself when there is only one.
+     */
+    parseLogicTerms(logic, parseTerm) {
+        const terms = [parseTerm()];
+
+        while (this.currentToken.type === 'logic' && this.currentToken.value === logic) {
             this.readNextToken();
-
-            const rightNode = this.parseConditionExpression();
-
-            // If we are chaining the same logical operator, add nodes to existing object instead of creating another one
-            if (leftNode.logic !== undefined && leftNode.logic === logic && leftNode.terms !== undefined) {
-                leftNode.terms.push(rightNode);
-            }
-            else {
-                const terms = [leftNode, rightNode].slice(0);
-                leftNode = { logic, terms };
-            }
+            terms.push(parseTerm());
         }
 
-        return leftNode;
+        return terms.length === 1 ? terms[0] : { logic, terms };
     }
 
     /**

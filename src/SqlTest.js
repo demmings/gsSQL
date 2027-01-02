@@ -1,6 +1,6 @@
 /*  *** DEBUG START ***  
 //  Remove comments for testing in NODE
-import { Sql, GasSql, gsSQL } from './Sql.js';
+import { Sql, GasSql, gsSQL, TableExtract } from './Sql.js';
 import { Table } from './Table.js';
 import { TableData } from './TableData.js';
 import { Logger } from '../GasMocks.js';
@@ -1343,6 +1343,21 @@ class SqlTester {
         return this.isEqual("whereNotIn4", data, expected);
     }
 
+    whereAndBeforeOr() {
+        const ids = [
+            "code = 'b' or code = 'a' and price > 20",
+            "code = 'a' and price > 20 or code = 'b'",
+            "id = 1 or id = 2 or id = 3 and price = 0",
+            "(code = 'b' or code = 'a') and price > 20",
+            "code = 'b' or price between 1 and 10 and id = 4"
+        ].map(where => new TestSql()
+            .addTableData("items", [["id", "price", "code"], [1, 5, "a"], [2, 15, "a"], [3, 20, "b"], [4, 30, "a"]])
+            .execute(`select id from items where ${where} order by id`)
+            .map(row => row[0]));
+
+        return this.isEqual("whereAndBeforeOr", ids, [[3, 4], [3, 4], [1, 2], [4], [3]]);
+    }
+
     whereAndOr1() {
         let stmt = "select * from bookSales where date > '05/01/2022' AND date < '05/04/2022' OR book_id = '9'";
 
@@ -1360,6 +1375,15 @@ class SqlTester {
         ["I7200", "9", "C1", 10, 34.95, "05/01/2022"]];
 
         return this.isEqual("whereAndOr1", data, expected);
+    }
+
+    ifAndBeforeOr() {
+        const stmt = "select id, if(code = 'b' or code = 'a' and price > 20, 1, 0), if((code = 'b' or code = 'a') and price > 20, 1, 0) from items";
+        const data = new TestSql()
+            .addTableData("items", [["id", "price", "code"], [1, 5, "a"], [2, 15, "a"], [3, 20, "b"], [4, 30, "a"]])
+            .execute(stmt);
+
+        return this.isEqual("ifAndBeforeOr", data, [[1, 0, 0], [2, 0, 0], [3, 1, 0], [4, 1, 1]]);
     }
 
     whereAndOr2() {
@@ -1382,6 +1406,13 @@ class SqlTester {
         ["I7200", "9", "C1", 10, 34.95, "05/01/2022"]];
 
         return this.isEqual("whereAndOr2", data, expected);
+    }
+
+    tableNamesInNestedCondition() {
+        const stmt = "select id from items where id = 1 or price > 1 and id in (select id from sales)";
+        const names = TableExtract.getReferencedTableNames(stmt).map(table => table[0]);
+
+        return this.isEqual("tableNamesInNestedCondition", [names], [["ITEMS", "SALES"]]);
     }
 
     whereAndOr3() {
@@ -5974,8 +6005,11 @@ function testerSql() {
     result = result && tester.whereNotIn3();
     result = result && tester.whereNotIn4();
     result = result && tester.whereAndOr1();
+    result = result && tester.whereAndBeforeOr();
     result = result && tester.whereAndOr2();
+    result = result && tester.ifAndBeforeOr();
     result = result && tester.whereAndOr3();
+    result = result && tester.tableNamesInNestedCondition();
     result = result && tester.whereAndNotEqual2();
     result = result && tester.whereAndNotEqual3();
     result = result && tester.groupBy1();
