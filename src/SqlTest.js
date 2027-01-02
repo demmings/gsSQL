@@ -2022,6 +2022,20 @@ class SqlTester {
 
     }
 
+    exceptAndIntersectWithDuplicates() {
+        const codes = [
+            "select code from parts except select code from items",
+            "select code from items except select code from parts where code = 'b'",
+            "select code from parts intersect select code from items"
+        ].map(stmt => new TestSql()
+            .addTableData("items", [["id", "price", "code"], [1, 5, "a"], [2, 15, "a"], [3, 20, "b"], [4, 30, "a"]])
+            .addTableData("parts", [["code"], ["a"], ["b"], ["c"], ["c"], ["d"]])
+            .execute(stmt)
+            .map(row => row[0]));
+
+        return this.isEqual("exceptAndIntersectWithDuplicates", codes, [["c", "d"], ["a"], ["a", "b"]]);
+    }
+
     except1() {
         let stmt = "select * from authors EXCEPT select * from authors where last_name like 'S%'";
 
@@ -6059,6 +6073,7 @@ function testerSql() {
     result = result && tester.unionAll2();
     result = result && tester.unionJoin1();
     result = result && tester.except1();
+    result = result && tester.exceptAndIntersectWithDuplicates();
     result = result && tester.intersect1();
     result = result && tester.orderByDesc1();
     result = result && tester.orderByDesc2();
