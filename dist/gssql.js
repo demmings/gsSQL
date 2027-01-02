@@ -1151,7 +1151,7 @@ class SqlSets {
                 intersectTable.push(newRow);
             }
         }
-        return intersectTable;
+        return SqlSets.removeDuplicateRows(intersectTable);
     }
 
     /**
@@ -1161,27 +1161,10 @@ class SqlSets {
      * @returns {any[][]} - srcData MINUS newData
      */
     static exceptRows(srcData, newData) {
-        const srcMap = new Map();
-        let rowNum = 0;
-        for (const srcRow of srcData) {
-            srcMap.set(srcRow.join("::"), rowNum);
-            rowNum++;
-        }
+        const removeKeys = new Set(newData.map(row => row.join("::")));
+        const keepRows = srcData.filter(row => !removeKeys.has(row.join("::")));
 
-        const removeRowNum = [];
-        for (const newRow of newData) {
-            const key = newRow.join("::");
-            if (srcMap.has(key)) {
-                removeRowNum.push(srcMap.get(key));
-            }
-        }
-
-        removeRowNum.sort((a, b) => b - a);
-        for (rowNum of removeRowNum) {
-            srcData.splice(rowNum, 1);
-        }
-
-        return srcData;
+        return SqlSets.removeDuplicateRows(keepRows);
     }
 }
 
