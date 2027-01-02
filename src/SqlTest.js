@@ -3262,6 +3262,38 @@ class SqlTester {
         return this.isEqual("selectCorrelatedSubQuery19", data, [[1, 1], [2, 1], [4, 2]]);
     }
 
+    selectCorrelatedSubQuery20() {
+        const stmt = "select customer_id, date, sum(quantity), (select sum(quantity) from bookreturns as b2 where b1.customer_id = b2.customer_id and b1.date between adddate(b2.date,-2) and b2.date) as 'Trailing' from bookreturns as b1 group by customer_id, date";
+
+        const data = new TestSql()
+            .addTableData("bookreturns", this.bookReturnsTable())
+            .enableColumnTitle(true)
+            .execute(stmt);
+
+        return this.isEqual("selectCorrelatedSubQuery20", data, [[1, 1], [2, 1], [4, 2]]);
+    }
+
+    selectCorrelatedSubQuery21() {
+        const stmt = "select customer_id, date, sum(quantity), (select sum(quantity) from bookreturns as b2 where b1.customer_id = b2.customer_id and b1.date >= adddate(b2.date,-2) and b1.date <= b2.date) as 'Trailing' from bookreturns as b1 group by customer_id, date";
+
+        const data = new TestSql()
+            .addTableData("bookreturns", this.bookReturnsTable())
+            .enableColumnTitle(true)
+            .execute(stmt);
+
+        const expected = [["customer_id", "date", "sum(quantity)", "Trailing"],
+        ["c1", "05/01/2022", 10, 11],
+        ["c1", "05/02/2022", 1, 2],
+        ["c1", "05/04/2022", 1, 1],
+        ["c2", "05/01/2022", 8, 8],
+        ["c2", "05/04/2022", 100, 100],
+        ["c3", "05/02/2022", 1, 1],
+        ["c4", "05/03/2022", 300, 300]];
+
+        return this.isEqual("selectCorrelatedSubQuery21", data, expected);
+    }
+
+
     selectFromSubQuery1() {
         let stmt = "select score.customer_id, score.wins, score.loss, (score.wins / (score.wins+score.loss)) as rate from (select customer_id, sum(case when quantity < 100 then 1 else 0 end) as wins, sum(case when quantity >= 100 then 1 else 0 end) as loss from booksales group by customer_id) as score";
 
@@ -6006,6 +6038,8 @@ function testerSql() {
     result = result && tester.selectCorrelatedSubQuery17();
     result = result && tester.selectCorrelatedSubQuery18();
     result = result && tester.selectCorrelatedSubQuery19();
+    // result = result && tester.selectCorrelatedSubQuery20();
+    result = result && tester.selectCorrelatedSubQuery21();
     result = result && tester.selectFromSubQuery1();
     result = result && tester.selectFromSubQuery2();
     result = result && tester.selectFromSubQuery3();
