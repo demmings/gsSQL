@@ -1809,7 +1809,8 @@ class SqlServerFunctions {
                     // Split on COMMA, except within brackets.
                     const parms = args[1] === undefined ? [] : SelectTables.parseForParams(args[1]);
                     const replacement = this[func.toLocaleLowerCase()](parms, args, masterFields);
-                    functionString = functionString.replace(args[0], replacement);
+                    //  A function as replacement, so that a '$' in the data is not taken as a replacement pattern.
+                    functionString = functionString.replace(args[0], () => replacement);
                     args = this.parseFunctionArgs(func, functionString);
                 }
                 catch {
@@ -2112,7 +2113,12 @@ class SqlServerFunctions {
      */
     round(parms) {
         this.referencedTableColumns.push(parms[0]);
-        return `Math.round(${parms[0]})`;
+        if (parms[1] === undefined)
+            return `Math.round(${parms[0]})`;
+
+        //  toPrecision() removes floating point noise, so that 1.005 rounds to 1.01.
+        const factor = `(10 ** (${parms[1]}))`;
+        return `(Math.round(Number(((${parms[0]}) * ${factor}).toPrecision(15))) / ${factor})`;
     }
 
     /**
@@ -2145,8 +2151,7 @@ class SqlServerFunctions {
      * @returns {String}
      */
     substr(parms) {
-        this.referencedTableColumns.push(parms[0]);
-        return `${parms[0]}.toString().substring(${parms[1]} - 1, ${parms[1]} + ${parms[2]} - 1)`;
+        return this.substring(parms);
     }
 
     /**
@@ -2155,6 +2160,10 @@ class SqlServerFunctions {
      */
     substring(parms) {
         this.referencedTableColumns.push(parms[0]);
+        //  Without a length, everything from the start position is returned.
+        if (parms[2] === undefined)
+            return `${parms[0]}.toString().substring(${parms[1]} - 1)`;
+
         return `${parms[0]}.toString().substring(${parms[1]} - 1, ${parms[1]} + ${parms[2]} - 1)`;
     }
 

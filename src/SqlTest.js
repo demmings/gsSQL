@@ -2223,6 +2223,15 @@ class SqlTester {
         return this.isEqual("selectMathFunc2", data, expected);
     }
 
+    selectFunctionOptionalParms() {
+        const stmt = "select round(price, 2), round(price, -1), round(price), substring(name, 2), substr(name, 2), substr(name, 2, 1), upper('$&') from parts";
+        const data = new TestSql()
+            .addTableData("parts", [["name", "price"], ["bolt", 1.005], ["nut", 27.456]])
+            .execute(stmt);
+
+        return this.isEqual("selectFunctionOptionalParms", data, [[1.01, 0, 1, "olt", "olt", "o", "$&"], [27.46, 30, 27, "ut", "ut", "u", "$&"]]);
+    }
+
     selectFuncs2() {
         let stmt = "select name, address, LEN(name), LENGTH(address), lower(name), upper(address), trim(email), ltrim(email), rtrim(email) from customers";
 
@@ -6083,6 +6092,7 @@ function testerSql() {
     result = result && tester.selectMathFunc1();
     result = result && tester.selectMathFunc2();
     result = result && tester.selectFuncs2();
+    result = result && tester.selectFunctionOptionalParms();
     result = result && tester.selectFuncs3();
     result = result && tester.selectFuncs4();
     result = result && tester.selectFuncs5();
