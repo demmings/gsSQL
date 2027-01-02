@@ -3270,7 +3270,16 @@ class SqlTester {
             .enableColumnTitle(true)
             .execute(stmt);
 
-        return this.isEqual("selectCorrelatedSubQuery20", data, [[1, 1], [2, 1], [4, 2]]);
+        const expected = [["customer_id", "date", "sum(quantity)", "Trailing"],
+        ["c1", "05/01/2022", 10, 11],
+        ["c1", "05/02/2022", 1, 2],
+        ["c1", "05/04/2022", 1, 1],
+        ["c2", "05/01/2022", 8, 8],
+        ["c2", "05/04/2022", 100, 100],
+        ["c3", "05/02/2022", 1, 1],
+        ["c4", "05/03/2022", 300, 300]];
+
+        return this.isEqual("selectCorrelatedSubQuery20", data, expected);
     }
 
     selectCorrelatedSubQuery21() {
@@ -4048,6 +4057,22 @@ class SqlTester {
         ["I7202", "9", "C3", 1, 59.99, "05/02/2022"]];
 
         return this.isEqual("selectNotBetweenAndIN", data, expected);
+    }
+
+    selectBetweenWithOtherConditions() {
+        const ids = [
+            "code = 'a' and price between 10 and 20",
+            "code = 'b' or price between 1 and 10",
+            "code = 'a' and price not between 10 and 20",
+            "code = 'a' and not price between 10 and 20",
+            "price between 1 and 10 or price between 25 and 40",
+            "code = 'a' and price between 1 + 4 and 10 + 5 and id <> 1"
+        ].map(where => new TestSql()
+            .addTableData("items", [["id", "price", "code"], [1, 5, "a"], [2, 15, "a"], [3, 20, "b"], [4, 30, "a"]])
+            .execute(`select id from items where ${where} order by id`)
+            .map(row => row[0]));
+
+        return this.isEqual("selectBetweenWithOtherConditions", ids, [[2], [1, 3], [1, 4], [1, 4], [1, 4], [2]]);
     }
 
     selectBetweenFromFunction() {
@@ -6038,7 +6063,7 @@ function testerSql() {
     result = result && tester.selectCorrelatedSubQuery17();
     result = result && tester.selectCorrelatedSubQuery18();
     result = result && tester.selectCorrelatedSubQuery19();
-    // result = result && tester.selectCorrelatedSubQuery20();
+    result = result && tester.selectCorrelatedSubQuery20();
     result = result && tester.selectCorrelatedSubQuery21();
     result = result && tester.selectFromSubQuery1();
     result = result && tester.selectFromSubQuery2();
@@ -6084,6 +6109,7 @@ function testerSql() {
     result = result && tester.selectNotBetween1();
     result = result && tester.selectNotBetweenAndIN();
     result = result && tester.selectBetweenFromFunction();
+    result = result && tester.selectBetweenWithOtherConditions();
     result = result && tester.selectCountWithNullOnJoin();
     result = result && tester.selectCalculatedFieldWitinGroupBY();
     result = result && tester.selectJoinCaseInSensitiveCondition();

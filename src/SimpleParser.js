@@ -847,9 +847,6 @@ class CondParser {
             if (leftNode.logic !== undefined && leftNode.logic === logic && leftNode.terms !== undefined) {
                 leftNode.terms.push(rightNode);
             }
-            else if (leftNode.operator === "BETWEEN" || leftNode.operator === "NOT BETWEEN") {
-                leftNode = CondParser.createWhereBetweenAstLogic(leftNode, rightNode);
-            }
             else {
                 const terms = [leftNode, rightNode].slice(0);
                 leftNode = { logic, terms };
@@ -887,10 +884,19 @@ class CondParser {
             // The NOT operator is used in the WHERE clause to return all records that DO NOT match the specified criteria. 
             // It reverses the result of a condition from true to false and vice-versa.
             const condition = this.parseConditionExpression();
+            if (condition.logic !== undefined) {
+                return CondParser.negateBetweenAstLogic(condition);
+            }
             return CondParser.createNotOperatorAstLogic(condition.left, condition.right, condition.operator);
         }
         else {
             right = this.parseBaseExpression(operator);
+        }
+
+        //  The AND in BETWEEN separates the low and high values.  It does not join two conditions.
+        if (/^(NOT )?BETWEEN$/.test(operator) && this.currentToken.type === 'logic' && this.currentToken.value === 'AND') {
+            this.readNextToken();
+            return CondParser.createWhereBetweenAstLogic({ operator, left, right }, this.parseBaseExpression());
         }
 
         return { operator, left, right };
@@ -911,6 +917,18 @@ class CondParser {
         const terms = [];
         terms.push({ left: leftNode.left, right: leftNode.right, operator: firstOp },
             { left: leftNode.left, right: rightNode, operator: secondOp });
+
+        return { logic, terms };
+    }
+
+    /**
+     * Reverse the AST created for BETWEEN (or NOT BETWEEN).
+     * @param {Object} between - AST with logic and terms for comparison.
+     * @returns {Object}
+     */
+    static negateBetweenAstLogic(between) {
+        const logic = between.logic === "AND" ? "OR" : "AND";
+        const terms = between.terms.map(term => CondParser.createNotOperatorAstLogic(term.left, term.right, term.operator));
 
         return { logic, terms };
     }
